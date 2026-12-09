@@ -2,7 +2,7 @@
 Add-Type -AssemblyName System.Drawing
 
 # --- [設定項目1] ログフォルダのパス ---
-# config.iniがない場合は「ドキュメント\SEGA\PHANTASYSTARONLINE2\log_ngs」を使います
+# config.iniで指定がない場合は「ドキュメント\SEGA\PHANTASYSTARONLINE2\log_ngs」を使います
 $logDir = Join-Path ([Environment]::GetFolderPath("MyDocuments")) "SEGA\PHANTASYSTARONLINE2\log_ngs"
 
 # --- [設定項目2] 外部設定ファイル(config.ini)の読み込み処理 ---
@@ -14,11 +14,11 @@ if ($MyInvocation.MyCommand.CommandType -eq "ExternalScript") {
 }
 $configPath = Join-Path $currentDir "config.ini"
 
-# 各種設定のデフォルト値
-$fontType = "Meiryo"
-$fontSize = 8
-$formSize_X = 640
-$formSize_Y = 480
+# 各種設定のデフォルト値（config.example.ini と同じ値。config.iniがなくても見やすく表示するため）
+$fontType = "BIZ UDゴシック"
+$fontSize = 14
+$formSize_X = 1280
+$formSize_Y = 720
 $highlightWords = @("緊急", "募集中", "レア") # 強調ワードの初期値
 
 # config.iniが存在する場合のみ、中身を読み取って変数を上書きします
@@ -64,6 +64,11 @@ $richTextBox.Dock = "Fill"                   # ウィンドウ全体に広げる
 $richTextBox.BackColor = [System.Drawing.Color]::FromArgb(255, 0, 10, 40)
 $richTextBox.ForeColor = [Drawing.Color]::White
 $richTextBox.Font = New-Object Drawing.Font($fontType, $fontSize)
+# 指定したフォントがパソコンに入っていない場合は、Windows標準の等幅フォントを使う
+# （見つからないフォントは Microsoft Sans Serif に置き換わり、名前の幅がそろわなくなるため）
+if ($richTextBox.Font.Name -eq "Microsoft Sans Serif" -and $fontType -ne "Microsoft Sans Serif") {
+    $richTextBox.Font = New-Object Drawing.Font("MS Gothic", $fontSize)
+}
 $richTextBox.ReadOnly = $true                 # ユーザーによる編集を禁止
 $richTextBox.WordWrap = $true                 # 端で自動折り返し
 $form.Controls.Add($richTextBox)

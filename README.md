@@ -36,9 +36,10 @@ PSO2 NGS のチャットログをリアルタイムで読み取り、別ウィ�
 
 ## 使い方
 
-1. [Releases](../../releases) から最新の `PSO2NGS_ChatlogViewer.exe` をダウンロード
-2. 好きなフォルダに置いてダブルクリックで起動
-3. ゲームでチャットが流れると表示されます
+1. [Releases](../../releases) から最新の `PSO2NGS_ChatlogViewer_vX.X.X.zip` をダウンロード
+2. zip を右クリック →「すべて展開」で、好きなフォルダに展開
+3. 中の `PSO2NGS_ChatlogViewer.exe` をダブルクリックで起動
+4. ゲームでチャットが流れると表示されます
 
 > [!WARNING]
 > PowerShell から作成した EXE のため、ウイルス対策ソフトに**誤検知**されることがあります。
@@ -46,8 +47,9 @@ PSO2 NGS のチャットログをリアルタイムで読み取り、別ウィ�
 
 ### 設定を変える（任意）
 
-`config.example.ini` を EXE と同じフォルダに置き、名前を `config.ini` に変えて編集してください。
-置かなくても標準の設定で動きます。
+zip には EXE と一緒に `config.ini` が入っています。メモ帳などで開いて編集し、ツールを起動し直すと反映されます。
+`config.ini` がなくても、同じ内容の標準設定（BIZ UDゴシック・文字サイズ14・1280×720）で動きます。
+（.ps1 を直接使う場合は、`config.example.ini` を同じフォルダに置き、名前を `config.ini` に変えてください）
 
 | 項目 | 内容 |
 | --- | --- |
@@ -78,7 +80,7 @@ ps2exe -inputFile ".\PSO2NGS_ChatlogViewer.ps1" `
        -iconFile ".\icon.ico" `
        -title "PSO2NGSチャット表示ツール" `
        -description "チャットログを監視して表示します" `
-       -version "1.0.0.0" `
+       -version "1.1.0.0" `
        -noConsole
 ```
 
