@@ -73,8 +73,8 @@ function Add-LogLine($line) {
     # 空行やヘッダー行(等)を無視
     if ([string]::IsNullOrWhiteSpace($line) -or $line.StartsWith("[")) { return }
     
-    # タブ区切りでデータを分割
-    $parts = $line.Split("`t")
+    # タブ区切りでデータを分割（本文にタブが含まれても切れないよう最大6分割）
+    $parts = $line.Split([char[]]"`t", 6)
     if ($parts.Length -lt 6) { return }
 
     # 各要素の抽出 (PSO2ログの標準インデックス)
@@ -82,6 +82,14 @@ function Add-LogLine($line) {
     $type = $parts[2]   # チャット種別
     $name = $parts[4]   # キャラクター名
     $message = $parts[5] # 発言本文
+
+    # --- 改行入りの発言への対応 ---
+    # 改行を含む発言は "～" で囲まれ、発言内の改行は LF（`n）だけで記録される。
+    # 囲みの " を外し、本文中で二重になっている "" を " に戻す。
+    if ($message.Contains("`n") -and $message.Length -ge 2 -and $message.StartsWith('"') -and $message.EndsWith('"')) {
+        $message = $message.Substring(1, $message.Length - 2).Replace('""', '"')
+    }
+    $message = $message.TrimEnd("`r", "`n")
 
     # --- キーワード強調判定 ---
     $isHighlight = $false
@@ -102,6 +110,11 @@ function Add-LogLine($line) {
         $padding = " " * ($maxByteWidth - $currentByteCount) 
     }
     $fixedName = $name + $padding
+
+    # 改行後の2行目以降は、本文の開始位置（「:」の後ろ）にそろえて字下げする
+    $nameWidth = [Math]::Max($currentByteCount, $maxByteWidth)
+    $indent = " " * ("[00:00:00] ".Length + $nameWidth + " : ".Length)
+    $message = $message.Replace("`r", "").Replace("`n", "`n" + $indent)
 
     # 最終的な表示形式の組み立て
     $displayText = "[$time] $fixedName : $message`n"
@@ -135,6 +148,7 @@ $timer = New-Object Windows.Forms.Timer
 $timer.Interval = 1000 # 1000ms = 1秒ごとに実行
 $script:reader = $null
 $script:lastFile = ""
+$script:pending = "" # まだ行末（CRLF）まで書き込まれていない読みかけの1件分
 
 $timer.add_Tick({
     try {
@@ -156,12 +170,21 @@ $timer.add_Tick({
             $fs = [System.IO.File]::Open($currentFile, 'Open', 'Read', 'ReadWrite')
             $script:reader = New-Object System.IO.StreamReader($fs, [System.Text.Encoding]::Unicode)
             $script:lastFile = $currentFile
+            $script:pending = ""
             $form.Text = "監視中: " + [System.IO.Path]::GetFileName($currentFile)
         }
 
-        # 未読の行があれば1行ずつ読み取ってAdd-LogLineへ渡す
-        while ($null -ne ($line = $script:reader.ReadLine())) {
-            Add-LogLine $line
+        # 未読部分をまとめて読み取り、1件ずつAdd-LogLineへ渡す。
+        # ログの1件の区切りは CRLF。発言内の改行は LF だけなので、
+        # ReadLine（LFでも区切ってしまう）ではなく CRLF で分割する。
+        $chunk = $script:reader.ReadToEnd()
+        if ($chunk.Length -gt 0) {
+            $records = ($script:pending + $chunk).Split([string[]]@("`r`n"), [System.StringSplitOptions]::None)
+            # 最後の要素は CRLF がまだ来ていない書きかけの可能性があるので次回に回す
+            $script:pending = $records[$records.Length - 1]
+            for ($i = 0; $i -lt $records.Length - 1; $i++) {
+                Add-LogLine $records[$i]
+            }
         }
     } catch {
         # タイマー内での予期せぬエラーは無視してアプリの強制終了を防ぐ
