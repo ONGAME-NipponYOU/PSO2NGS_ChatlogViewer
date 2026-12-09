@@ -68,6 +68,97 @@ $richTextBox.ReadOnly = $true                 # ユーザーによる編集を�
 $richTextBox.WordWrap = $true                 # 端で自動折り返し
 $form.Controls.Add($richTextBox)
 
+# --- [注目モード] キャラ名クリックで、そのキャラの発言を強調する ---
+# 注目中のキャラはソフトを終了すると消えます（保存しません）
+$keywordBackColor = [Drawing.Color]::FromArgb(255, 80, 40, 40) # 強調ワードの背景（赤系）
+$focusBackColor   = [Drawing.Color]::FromArgb(255, 70, 60, 0)  # 注目キャラの発言の背景（金系）
+$focusNameColor   = [Drawing.Color]::Gold                       # 注目キャラの名前の文字色
+$boldFont = New-Object Drawing.Font($richTextBox.Font, [Drawing.FontStyle]::Bold)
+
+# 注目中のキャラ（プレイヤーID + キャラ名）
+$script:focusKeys = New-Object 'System.Collections.Generic.HashSet[string]'
+# 表示した各発言の位置と情報（クリックされた名前の特定と、色の付け直しに使う）
+$script:entries = New-Object 'System.Collections.Generic.List[object]'
+$script:fileLabel = ""
+
+# 色を付け直すときに表示位置が飛ばないよう、スクロール位置の保存・復元と描画の一時停止を使う
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class ChatlogViewerNative {
+    [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }
+    [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, ref POINT lParam);
+    [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+}
+"@
+
+function Update-Title {
+    $title = "監視中: " + $script:fileLabel
+    if ($script:focusKeys.Count -gt 0) { $title += "　／　注目中: " + $script:focusKeys.Count + "人（名前をもう一度クリックで解除）" }
+    $form.Text = $title
+}
+
+# 1件分の表示を、注目中かどうかに合わせて塗り直す
+function Set-EntryStyle($entry) {
+    $focused = $script:focusKeys.Contains($entry.Key)
+    $richTextBox.Select($entry.Start, $entry.Length)
+    $richTextBox.SelectionBackColor = if ($focused) { $focusBackColor } elseif ($entry.IsHighlight) { $keywordBackColor } else { $richTextBox.BackColor }
+    $richTextBox.Select($entry.NameStart, $entry.NameLength)
+    $richTextBox.SelectionColor = if ($focused) { $focusNameColor } else { $entry.Color }
+    $richTextBox.SelectionFont = if ($focused) { $boldFont } else { $richTextBox.Font }
+}
+
+# 文字位置から、その位置にあるキャラ名の発言を探す（名前の右の空白部分も含む）
+function Find-NameEntry([int]$index) {
+    $list = $script:entries
+    $lo = 0; $hi = $list.Count - 1; $found = $null
+    while ($lo -le $hi) {
+        $mid = [int][Math]::Floor(($lo + $hi) / 2)
+        if ($list[$mid].Start -le $index) { $found = $list[$mid]; $lo = $mid + 1 } else { $hi = $mid - 1 }
+    }
+    if ($null -ne $found -and $index -ge $found.NameStart -and $index -lt ($found.NameStart + $found.ClickLength)) { return $found }
+    return $null
+}
+
+# 指定した発言のキャラについて、注目モードのオン・オフを切り替える
+function Switch-Focus($hit) {
+    if (-not $script:focusKeys.Remove($hit.Key)) { [void]$script:focusKeys.Add($hit.Key) }
+
+    # スクロール位置を覚えて描画を止め、同じキャラの過去の発言もまとめて塗り直す
+    $WM_SETREDRAW = 0x000B; $EM_GETSCROLLPOS = 0x04DD; $EM_SETSCROLLPOS = 0x04DE
+    $pos = New-Object ChatlogViewerNative+POINT
+    [void][ChatlogViewerNative]::SendMessage($richTextBox.Handle, $EM_GETSCROLLPOS, [IntPtr]::Zero, [ref]$pos)
+    [void][ChatlogViewerNative]::SendMessage($richTextBox.Handle, $WM_SETREDRAW, [IntPtr]::Zero, [IntPtr]::Zero)
+    $caret = $richTextBox.SelectionStart
+    try {
+        foreach ($entry in $script:entries) {
+            if ($entry.Key -eq $hit.Key) { Set-EntryStyle $entry }
+        }
+        $richTextBox.Select($caret, 0)
+    } finally {
+        [void][ChatlogViewerNative]::SendMessage($richTextBox.Handle, $EM_SETSCROLLPOS, [IntPtr]::Zero, [ref]$pos)
+        [void][ChatlogViewerNative]::SendMessage($richTextBox.Handle, $WM_SETREDRAW, [IntPtr]1, [IntPtr]::Zero)
+        $richTextBox.Invalidate()
+    }
+    Update-Title
+}
+
+# 名前をクリックしたら注目モードを切り替える（ドラッグで文字を選択したときは何もしない）
+$richTextBox.add_MouseUp({
+    param($sender, $e)
+    if ($e.Button -ne [Windows.Forms.MouseButtons]::Left -or $richTextBox.SelectionLength -gt 0) { return }
+    $hit = Find-NameEntry $richTextBox.GetCharIndexFromPosition($e.Location)
+    if ($null -ne $hit) { Switch-Focus $hit }
+})
+
+# 名前の上ではマウスカーソルを指の形にして、クリックできることを示す
+$richTextBox.add_MouseMove({
+    param($sender, $e)
+    $overName = $null -ne (Find-NameEntry $richTextBox.GetCharIndexFromPosition($e.Location))
+    $want = if ($overName) { [Windows.Forms.Cursors]::Hand } else { [Windows.Forms.Cursors]::IBeam }
+    if ($richTextBox.Cursor -ne $want) { $richTextBox.Cursor = $want }
+})
+
 # --- [中核機能] 1行分のログを解析して表示する関数 ---
 function Add-LogLine($line) {
     # 空行やヘッダー行(等)を無視
@@ -131,13 +222,30 @@ function Add-LogLine($line) {
 
     # ウィンドウが表示されている間のみ更新を実行（終了時のエラー防止）
     if ($form.Visible) {
-        $richTextBox.SelectionStart = $richTextBox.TextLength
+        $start = $richTextBox.TextLength
+        $richTextBox.Select($start, 0)
         # 背景色の設定（強調ワードがあれば赤系、なければ黒）
-        $richTextBox.SelectionBackColor = if ($isHighlight) { [Drawing.Color]::FromArgb(20, 80, 40, 40) } else { $richTextBox.BackColor }
+        $richTextBox.SelectionBackColor = if ($isHighlight) { $keywordBackColor } else { $richTextBox.BackColor }
         $richTextBox.SelectionColor = $color
+        $richTextBox.SelectionFont = $richTextBox.Font
         $richTextBox.AppendText($displayText)
-        
+
+        # クリック判定と注目モードの塗り直しのために位置を記録する
+        $entry = [pscustomobject]@{
+            Start       = $start
+            Length      = $displayText.Length
+            NameStart   = $start + "[$time] ".Length
+            NameLength  = $name.Length
+            ClickLength = $fixedName.Length
+            Key         = $parts[3] + "`t" + $name   # プレイヤーID + キャラ名
+            Color       = $color
+            IsHighlight = $isHighlight
+        }
+        $script:entries.Add($entry)
+        if ($script:focusKeys.Contains($entry.Key)) { Set-EntryStyle $entry }
+
         # 背景色をリセットして最新行へスクロール
+        $richTextBox.Select($richTextBox.TextLength, 0)
         $richTextBox.SelectionBackColor = $richTextBox.BackColor
         $richTextBox.ScrollToCaret()
     }
@@ -171,7 +279,8 @@ $timer.add_Tick({
             $script:reader = New-Object System.IO.StreamReader($fs, [System.Text.Encoding]::Unicode)
             $script:lastFile = $currentFile
             $script:pending = ""
-            $form.Text = "監視中: " + [System.IO.Path]::GetFileName($currentFile)
+            $script:fileLabel = [System.IO.Path]::GetFileName($currentFile)
+            Update-Title
         }
 
         # 未読部分をまとめて読み取り、1件ずつAdd-LogLineへ渡す。
